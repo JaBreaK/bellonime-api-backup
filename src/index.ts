@@ -26,6 +26,12 @@ app.use(express.static(PUBLIC_DIR));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(clientCache());
+app.use((req, res, next) => {
+  if (req.method === "GET") {
+    res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+  }
+  next();
+});
 app.use(requestLogger());
 
 // RUTE SUMBER
