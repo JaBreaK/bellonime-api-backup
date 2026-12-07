@@ -250,19 +250,12 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
         }));
     }
     parseGenreAnimes(genreId, page) {
+        const slug = encodeURIComponent(genreId.trim().toLowerCase());
         return this.scrape({
-            path: `/genre/${genreId}/page/${page}`,
+            path: `/daftar-anime-2/page/${page}/?genre[]=${slug}&order=update`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data }) => {
-            const postShowItems = $(".post-show ul li");
-            if (postShowItems.length > 0) {
-                postShowItems.each((_, el) => {
-                    data.animeList.push(this.parseAnimeCard1($(el), "anime"));
-                });
-            }
-            else {
-                data = this.parseAnimeCard2List($, "anime");
-            }
+        }, async ($) => {
+            const data = this.parseAnimeCard2List($, "anime");
             const pagination = this.parsePagination($);
             this.checkEmptyData(data.animeList.length === 0);
             return { data, pagination };
