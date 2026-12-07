@@ -1,32 +1,53 @@
-import { belloFetch } from "../../../services/dataFetcher.js";
+import { NO_IFRAME_FOUND } from "../../../configs/constants.js";
+import { belloFetch, FetchError } from "../../../services/dataFetcher.js";
 import { setResponseError } from "../../../helpers/error.js";
 import SamehadakuParserExtra from "./SamehadakuParserExtra.js";
 import path from "path";
+const NONCE_TTL_MS = 12 * 60 * 60 * 1000;
+const QUALITY_ORDER = ["360p", "480p", "720p", "1080p", "4k"];
 export default class SamehadakuParser extends SamehadakuParserExtra {
     cachedNonce = { nonce: "", expiresAt: 0 };
-    async getFreshNonce() {
-        if (this.cachedNonce.nonce && Date.now() < this.cachedNonce.expiresAt) {
+    nonceInFlight = null;
+    async getFreshNonce(forceRefresh = false) {
+        if (!forceRefresh && this.cachedNonce.nonce && Date.now() < this.cachedNonce.expiresAt) {
             return this.cachedNonce.nonce;
         }
-        try {
-            const html = await belloFetch(`${this.baseUrl}/anime-terbaru/`, this.baseUrl);
-            const episodeMatch = html.match(/href="([^"]+-episode-\d+[^"]*)"/);
-            if (episodeMatch) {
-                const epHtml = await belloFetch(episodeMatch[1], this.baseUrl);
-                const nonceMatch = epHtml.match(/"nonce"\s*:\s*"([^"]+)"/);
-                if (nonceMatch) {
-                    this.cachedNonce = {
-                        nonce: nonceMatch[1],
-                        expiresAt: Date.now() + 12 * 60 * 60 * 1000,
-                    };
-                    return nonceMatch[1];
+        if (this.nonceInFlight)
+            return this.nonceInFlight;
+        this.nonceInFlight = (async () => {
+            try {
+                const html = await belloFetch(`${this.baseUrl}/anime-terbaru/`, this.baseUrl);
+                const episodeMatch = html.match(/href="([^"]+-episode-\d+[^"]*)"/);
+                if (episodeMatch) {
+                    const epHtml = await belloFetch(episodeMatch[1], this.baseUrl);
+                    const nonceMatch = epHtml.match(/"nonce"\s*:\s*"([^"]+)"/);
+                    if (nonceMatch) {
+                        this.cachedNonce = {
+                            nonce: nonceMatch[1],
+                            expiresAt: Date.now() + NONCE_TTL_MS,
+                        };
+                        return nonceMatch[1];
+                    }
                 }
             }
+            catch (e) {
+                console.warn("Gagal mengambil nonce baru:", e);
+            }
+            return "";
+        })().finally(() => {
+            this.nonceInFlight = null;
+        });
+        return this.nonceInFlight;
+    }
+    normalizeStreamingUrl(url, originUrl) {
+        const cleaned = url.replace(/&#038;/g, "&");
+        if (cleaned.includes("api.wibufile.com")) {
+            return (originUrl +
+                path
+                    .join("/", this.baseUrlPath, `wibufile?url=${encodeURIComponent(cleaned)}`)
+                    .replace(/\\/g, "/"));
         }
-        catch (e) {
-            console.warn("Gagal mengambil nonce baru:", e);
-        }
-        return "";
+        return cleaned;
     }
     parseHome() {
         return this.scrape({
@@ -46,24 +67,23 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
             data.movie.samehadakuUrl = this.generateSourceUrl($(".widgets h3 .linkwidget, .widgets a[href*='movie']").attr("href") || "/anime-movie/");
             data.top10.href = this.generateHref("top10");
             data.top10.samehadakuUrl = this.generateSourceUrl("/");
-            const animeWrapperElements = $(".latestepisode_widget .post-show, .post-show").toArray();
-            animeWrapperElements.forEach((animeWrapperEl, index) => {
-                const animeElements = $(animeWrapperEl).find("ul li").toArray();
-                animeElements.forEach((animeEl) => {
-                    const card = this.parseAnimeCard1($(animeEl), index === 0 ? "anime" : "batch");
-                    (index === 0 ? data.recent.animeList : data.batch.batchList).push(card);
+            $(".latestepisode_widget .post-show, .post-show").each((index, animeWrapperEl) => {
+                const isRecent = index === 0;
+                $(animeWrapperEl)
+                    .find("ul li")
+                    .each((__, animeEl) => {
+                    const card = this.parseAnimeCard1($(animeEl), isRecent ? "anime" : "batch");
+                    (isRecent ? data.recent.animeList : data.batch.batchList).push(card);
                 });
             });
-            const animeMovieElements = $(".widgets.getpostanime_widget .widgetseries ul li, .widgetseries ul li").toArray();
-            animeMovieElements.forEach((animeMovieElement) => {
+            $(".widgets.getpostanime_widget .widgetseries ul li, .widgetseries ul li").each((_, animeMovieElement) => {
                 const card = this.parseAnimeCard3($, $(animeMovieElement));
                 if (card.title && card.animeId) {
                     data.movie.animeList.push(card);
                 }
             });
             data.top10.animeList = this.parseTop10List($);
-            const isEmpty = data.recent.animeList.length === 0 &&
-                data.top10.animeList.length === 0;
+            const isEmpty = data.recent.animeList.length === 0 && data.top10.animeList.length === 0;
             this.checkEmptyData(isEmpty);
             return data;
         });
@@ -78,49 +98,40 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
             if (match) {
                 try {
                     const list = JSON.parse(match[1]);
-                    list.forEach((genre) => {
-                        const title = genre.name;
+                    for (const genre of list) {
                         const genreId = genre.slug;
-                        const oriUrl = `${this.baseUrl}/genre/${genreId}`;
-                        const samehadakuUrl = this.generateSourceUrl(oriUrl);
-                        const href = this.generateHref("genres", genreId);
                         data.genreList.push({
-                            title,
+                            title: genre.name,
                             genreId,
-                            href,
-                            samehadakuUrl,
+                            href: this.generateHref("genres", genreId),
+                            samehadakuUrl: this.generateSourceUrl(`${this.baseUrl}/genre/${genreId}`),
                         });
-                    });
+                    }
                 }
                 catch (e) {
                     console.warn("Gagal mem-parse genre dari x-data:", e);
                 }
             }
             if (data.genreList.length === 0) {
-                const genreElements = $(".filter_act.genres .tax_fil, label[class*='genre'], a[href*='/genre/']").toArray();
                 const seen = new Set();
-                genreElements.forEach((genreElement) => {
-                    const val = $(genreElement).find("input").attr("value") ||
-                        $(genreElement).attr("data-value") ||
-                        "";
-                    const title = $(genreElement).text().trim();
-                    const oriUrl = val ? `${this.baseUrl}/genre/${val}` : ($(genreElement).attr("href") || "");
-                    const samehadakuUrl = this.generateSourceUrl(oriUrl);
+                $(".filter_act.genres .tax_fil, label[class*='genre'], a[href*='/genre/']").each((_, genreElement) => {
+                    const $el = $(genreElement);
+                    const val = $el.find("input").attr("value") || $el.attr("data-value") || "";
+                    const title = $el.text().trim();
+                    const oriUrl = val ? `${this.baseUrl}/genre/${val}` : ($el.attr("href") || "");
                     const genreId = this.generateSlug(oriUrl) || val;
-                    const href = this.generateHref("genres", genreId);
                     if (title && genreId && !seen.has(genreId)) {
                         seen.add(genreId);
                         data.genreList.push({
                             title,
                             genreId,
-                            href,
-                            samehadakuUrl,
+                            href: this.generateHref("genres", genreId),
+                            samehadakuUrl: this.generateSourceUrl(oriUrl),
                         });
                     }
                 });
             }
-            const isEmpty = data.genreList.length === 0;
-            this.checkEmptyData(isEmpty);
+            this.checkEmptyData(data.genreList.length === 0);
             return data;
         });
     }
@@ -129,12 +140,11 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
             path: "/daftar-anime-2/?list",
             initialData: { list: [] },
         }, async ($, data) => {
-            const listElements = $(".listpst .listbar").toArray();
-            listElements.forEach((listElement) => {
+            $(".listpst .listbar").each((_, listElement) => {
+                const $list = $(listElement);
+                const startWith = $list.find(".listabj").text();
                 const animeList = [];
-                const startWith = $(listElement).find(".listabj").text();
-                const animeElements = $(listElement).find(".listttl ul li a").toArray();
-                animeElements.forEach((animeElement) => {
+                $list.find(".listttl ul li a").each((__, animeElement) => {
                     const card = this.parseLinkCard($(animeElement), "anime");
                     animeList.push({
                         title: card.title,
@@ -143,13 +153,9 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
                         samehadakuUrl: card.samehadakuUrl,
                     });
                 });
-                data.list.push({
-                    startWith,
-                    animeList,
-                });
+                data.list.push({ startWith, animeList });
             });
-            const isEmpty = data.list.length === 0;
-            this.checkEmptyData(isEmpty);
+            this.checkEmptyData(data.list.length === 0);
             return data;
         });
     }
@@ -158,24 +164,20 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
             path: "/jadwal-rilis",
             initialData: { days: [] },
         }, async ($, data) => {
-            const dayElements = $(".east_days_option, .schedule .tab-dates").toArray();
             const scheduleContainers = $(".result-schedule").toArray();
-            dayElements.forEach((dayElement, index) => {
-                const day = $(dayElement).text().trim();
+            $(".east_days_option, .schedule .tab-dates").each((index, dayElement) => {
+                const $day = $(dayElement);
+                const day = $day.text().trim();
                 const animeList = [];
-                const container = scheduleContainers[index] || $(dayElement).next();
-                const animeElements = $(container).find(".animepost").toArray();
-                animeElements.forEach((animeElement) => {
-                    const card = this.parseAnimeCard4($(animeElement));
-                    animeList.push(card);
+                const container = scheduleContainers[index] || $day.next();
+                $(container)
+                    .find(".animepost")
+                    .each((__, animeElement) => {
+                    animeList.push(this.parseAnimeCard4($(animeElement)));
                 });
-                data.days.push({
-                    day,
-                    animeList,
-                });
+                data.days.push({ day, animeList });
             });
-            const isEmpty = data.days.length === 0;
-            this.checkEmptyData(isEmpty);
+            this.checkEmptyData(data.days.length === 0);
             return data;
         });
     }
@@ -183,15 +185,12 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
         return this.scrape({
             path: `/anime-terbaru/page/${page}`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data, pagination }) => {
-            const animeElements = $(".post-show ul li").toArray();
-            animeElements.forEach((animeElement) => {
-                const card = this.parseAnimeCard1($(animeElement), "anime");
-                data.animeList.push(card);
+        }, async ($, { data }) => {
+            $(".post-show ul li").each((_, animeElement) => {
+                data.animeList.push(this.parseAnimeCard1($(animeElement), "anime"));
             });
-            pagination = this.parsePagination($);
-            const isEmpty = data.animeList.length === 0;
-            this.checkEmptyData(isEmpty);
+            const pagination = this.parsePagination($);
+            this.checkEmptyData(data.animeList.length === 0);
             return { data, pagination };
         });
     }
@@ -199,94 +198,88 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
         return this.scrape({
             path: `/daftar-anime-2/page/${page}/?status=Currently%20Airing&order=${order}`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data, pagination }) => {
-            data = this.parseAnimeCard2List($, "anime");
-            pagination = this.parsePagination($);
-            return { data, pagination };
-        });
+        }, async ($) => ({
+            data: this.parseAnimeCard2List($, "anime"),
+            pagination: this.parsePagination($),
+        }));
     }
     parseCompletedAnimes(page, order) {
         return this.scrape({
             path: `/daftar-anime-2/page/${page}/?status=Finished%20Airing&order=${order}`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data, pagination }) => {
-            data = this.parseAnimeCard2List($, "anime");
-            pagination = this.parsePagination($);
-            return { data, pagination };
-        });
+        }, async ($) => ({
+            data: this.parseAnimeCard2List($, "anime"),
+            pagination: this.parsePagination($),
+        }));
     }
     parsePopularAnimes(page) {
         return this.scrape({
             path: `/daftar-anime-2/page/${page}/?order=popular`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data, pagination }) => {
-            data = this.parseAnimeCard2List($, "anime");
-            pagination = this.parsePagination($);
-            return { data, pagination };
-        });
+        }, async ($) => ({
+            data: this.parseAnimeCard2List($, "anime"),
+            pagination: this.parsePagination($),
+        }));
     }
     parseMovies(page) {
         return this.scrape({
             path: `/daftar-anime-2/page/${page}/?type=Movie`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data, pagination }) => {
-            data = this.parseAnimeCard2List($, "anime");
-            pagination = this.parsePagination($);
-            return { data, pagination };
-        });
+        }, async ($) => ({
+            data: this.parseAnimeCard2List($, "anime"),
+            pagination: this.parsePagination($),
+        }));
     }
     parseBatches(page) {
         return this.scrape({
             path: `/daftar-batch/page/${page}`,
             initialData: { data: { batchList: [] } },
-        }, async ($, { data, pagination }) => {
+        }, async ($, { data }) => {
             data.batchList = this.parseAnimeCard2List($, "batch").animeList;
-            pagination = this.parsePagination($);
+            const pagination = this.parsePagination($);
             return { data, pagination };
         });
     }
     parseSearch(q, page) {
         return this.scrape({
-            path: `/page/${page}/?s=${q}`,
+            path: `/page/${page}/?s=${encodeURIComponent(q)}`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data, pagination }) => {
-            data = this.parseAnimeCard2List($, "anime");
-            pagination = this.parsePagination($);
-            return { data, pagination };
-        });
+        }, async ($) => ({
+            data: this.parseAnimeCard2List($, "anime"),
+            pagination: this.parsePagination($),
+        }));
     }
     parseGenreAnimes(genreId, page) {
         return this.scrape({
             path: `/genre/${genreId}/page/${page}`,
             initialData: { data: { animeList: [] } },
-        }, async ($, { data, pagination }) => {
-            const postShowItems = $(".post-show ul li").toArray();
+        }, async ($, { data }) => {
+            const postShowItems = $(".post-show ul li");
             if (postShowItems.length > 0) {
-                postShowItems.forEach((el) => {
+                postShowItems.each((_, el) => {
                     data.animeList.push(this.parseAnimeCard1($(el), "anime"));
                 });
             }
             else {
                 data = this.parseAnimeCard2List($, "anime");
             }
-            pagination = this.parsePagination($);
-            const isEmpty = data.animeList.length === 0;
-            this.checkEmptyData(isEmpty);
+            const pagination = this.parsePagination($);
+            this.checkEmptyData(data.animeList.length === 0);
             return { data, pagination };
         });
     }
-    async parseAnimeDetails(animeId) {
-        if (animeId.includes("-episode-")) {
+    async parseAnimeDetails(animeId, depth = 0) {
+        if (depth === 0 && animeId.includes("-episode-")) {
             try {
                 const epData = await this.parseAnimeEpisode(animeId, this.baseUrl);
                 if (epData && epData.animeId && epData.animeId !== animeId) {
-                    return this.parseAnimeDetails(epData.animeId);
+                    return this.parseAnimeDetails(epData.animeId, depth + 1);
                 }
             }
             catch {
                 const cleanId = animeId.replace(/-episode-\d+.*$/i, "");
                 if (cleanId && cleanId !== animeId) {
-                    return this.parseAnimeDetails(cleanId);
+                    return this.parseAnimeDetails(cleanId, depth + 1);
                 }
             }
         }
@@ -316,24 +309,20 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
             },
         }, async ($, data) => {
             const info = this.parseDetails($);
-            const batchElements = $("a[href*='/batch/'], .listbatch a").toArray();
-            batchElements.forEach((batchElement) => {
-                const oriUrl = $(batchElement).attr("href");
-                const title = $(batchElement).text().trim();
-                const samehadakuUrl = this.generateSourceUrl(oriUrl);
+            $("a[href*='/batch/'], .listbatch a").each((_, batchElement) => {
+                const $b = $(batchElement);
+                const oriUrl = $b.attr("href");
                 const batchId = this.generateSlug(oriUrl);
-                const href = this.generateHref("batch", batchId);
-                if (batchId) {
-                    data.batchList.push({
-                        title,
-                        batchId,
-                        href,
-                        samehadakuUrl,
-                    });
-                }
+                if (!batchId)
+                    return;
+                data.batchList.push({
+                    title: $b.text().trim(),
+                    batchId,
+                    href: this.generateHref("batch", batchId),
+                    samehadakuUrl: this.generateSourceUrl(oriUrl),
+                });
             });
-            const genreElements = $(".flex.items-center.gap-1\\.5 a[href*='/genre/'], .genre-info a").toArray();
-            genreElements.forEach((genreElement) => {
+            $(".flex.items-center.gap-1\\.5 a[href*='/genre/'], .genre-info a").each((_, genreElement) => {
                 const card = this.parseLinkCard($(genreElement), "genres");
                 data.genreList.push({
                     title: card.title,
@@ -342,14 +331,14 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
                     samehadakuUrl: card.samehadakuUrl,
                 });
             });
-            const episodeElements = $("h4 a[href*='-episode-'], .lstepsiode ul li .eps a, [class*='episode'] a[href*='-episode-']").toArray();
             const seenEpisodes = new Set();
-            episodeElements.forEach((episodeElement) => {
+            $("h4 a[href*='-episode-'], .lstepsiode ul li .eps a, [class*='episode'] a[href*='-episode-']").each((_, episodeElement) => {
                 const card = this.parseLinkCard($(episodeElement), "episode");
                 if (!card.slug || seenEpisodes.has(card.slug))
                     return;
                 seenEpisodes.add(card.slug);
-                const epNumMatch = card.title.match(/Episode\s+(\d+)/i) || card.title.match(/(\d+)/);
+                const epNumMatch = card.title.match(/Episode\s+(\d+(?:\.\d+)?)/i) ||
+                    card.title.match(/(\d+(?:\.\d+)?)/);
                 const epTitle = epNumMatch ? Number(epNumMatch[1]) : this.num(card.title.split(" ")[0]);
                 data.episodeList.push({
                     title: epTitle,
@@ -358,9 +347,18 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
                     samehadakuUrl: card.samehadakuUrl,
                 });
             });
-            data.title = $("h1").first().text().replace("Nonton Anime", "").replace("Sub Indo", "").trim();
+            data.title = $("h1")
+                .first()
+                .text()
+                .replace("Nonton Anime", "")
+                .replace("Sub Indo", "")
+                .trim();
             data.poster = this.str($("img[src*='/uploads/'], .thumb img, .infoanime .thumb img").first().attr("src"));
-            data.score.value = $(".score, .rating-area [itemprop=ratingValue]").first().text().replace("★", "").trim();
+            data.score.value = $(".score, .rating-area [itemprop=ratingValue]")
+                .first()
+                .text()
+                .replace("★", "")
+                .trim();
             data.score.users = $(".rating-area [itemprop=ratingCount]").text().trim();
             data.episodes = this.num(info.totalEpisode);
             data.studios = info.studio;
@@ -396,124 +394,127 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
                 recommendedEpisodeList: [],
                 movie: { href: "", samehadakuUrl: "", animeList: [] },
             },
-        }, async ($, data) => {
-            const html = $.html();
+        }, async ($, data, html) => {
             const nonceMatch = html.match(/"nonce"\s*:\s*"([^"]+)"/);
             const nonce = nonceMatch ? nonceMatch[1] : await this.getFreshNonce();
             if (nonce) {
                 this.cachedNonce = {
                     nonce,
-                    expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+                    expiresAt: Date.now() + NONCE_TTL_MS,
                 };
             }
-            const getDefaultStreaming = async () => {
-                const el = $($(".east_player_option")[0]);
-                const postData = el.attr("data-post");
-                const numeData = el.attr("data-nume");
-                const typeData = el.attr("data-type");
+            const resolveDefaultStreaming = async () => {
+                const domIframeSrc = this.str($("#player_embed iframe, .player-embed iframe, .w-full.h-full iframe, iframe[src]")
+                    .first()
+                    .attr("src"));
+                if (domIframeSrc) {
+                    return this.normalizeStreamingUrl(domIframeSrc, originUrl);
+                }
+                const activeBtn = $(".east_player_option:not(.disabled)[data-post]").first();
+                const embedAttr = this.str(activeBtn.attr("data-embed"));
+                if (embedAttr) {
+                    const embeddedSrc = this.generateSrcFromIframeTag(embedAttr);
+                    if (embeddedSrc && embeddedSrc !== NO_IFRAME_FOUND) {
+                        return this.normalizeStreamingUrl(embeddedSrc, originUrl);
+                    }
+                }
+                const postData = this.str(activeBtn.attr("data-post"));
+                const numeData = this.str(activeBtn.attr("data-nume"));
+                const typeData = this.str(activeBtn.attr("data-type"));
+                if (!postData)
+                    return NO_IFRAME_FOUND;
                 const result = await belloFetch(`${this.baseUrl}/wp-admin/admin-ajax.php`, `${this.baseUrl}/${episodeId}`, {
                     method: "POST",
                     responseType: "text",
                     form: {
                         action: "player_ajax",
-                        nonce: nonce,
-                        post: this.str(postData),
-                        nume: this.str(numeData),
-                        type: this.str(typeData),
+                        nonce,
+                        post: postData,
+                        nume: numeData,
+                        type: typeData,
                     },
                 });
-                return this.generateSrcFromIframeTag(result).replace(/&#038;/g, "&");
+                return this.normalizeStreamingUrl(this.generateSrcFromIframeTag(result), originUrl);
             };
-            data.title = $("h1.entry-title, h1").first().text().replace("Nonton Anime", "").replace("Sub Indo", "").trim();
+            data.title = $("h1.entry-title, h1")
+                .first()
+                .text()
+                .replace("Nonton Anime", "")
+                .replace("Sub Indo", "")
+                .trim();
             data.animeId = this.generateSlug($(".naveps .nvs.nvsc a, a[href*='/anime/']").attr("href"));
             data.poster = this.str($("img[src*='/uploads/'], .thumb img").first().attr("src"));
-            data.releasedOn = $(".time-post, [class*='time']").text().trim();
-            data.defaultStreamingUrl = await getDefaultStreaming();
+            data.releasedOn = $(".time-post, [class*='time']").first().text().trim();
+            data.defaultStreamingUrl = await resolveDefaultStreaming();
             data.downloadUrl = this.parseDownloadUrl($);
-            if (data.defaultStreamingUrl.includes("api.wibufile.com")) {
-                data.defaultStreamingUrl =
-                    originUrl + this.generateHref("/", `wibufile?url=${data.defaultStreamingUrl}`);
-            }
-            const serverElements = $(".server_option ul li .east_player_option, .east_player_option").toArray();
-            const serverQualities = [
-                { title: "unknown", serverList: [] },
-                { title: "360p", serverList: [] },
-                { title: "480p", serverList: [] },
-                { title: "720p", serverList: [] },
-                { title: "1080p", serverList: [] },
-                { title: "4k", serverList: [] },
-            ];
-            let fixedServerQualities = [];
-            serverQualities.forEach((quality) => {
-                serverElements.forEach((serverElement) => {
-                    if (!$(serverElement).attr("style")?.includes("not-allowed")) {
-                        const title = $(serverElement).text().trim();
-                        if (title.toLowerCase().includes(quality.title)) {
-                            fixedServerQualities.push(title);
-                        }
-                    }
-                });
-            });
+            const serverBuckets = {
+                unknown: [],
+                "360p": [],
+                "480p": [],
+                "720p": [],
+                "1080p": [],
+                "4k": [],
+            };
             const seenServers = new Set();
-            serverQualities.forEach((quality) => {
-                serverElements.forEach((serverElement) => {
-                    if (!$(serverElement).attr("style")?.includes("not-allowed")) {
-                        const title = $(serverElement).text().trim();
-                        const postData = this.str($(serverElement).attr("data-post"));
-                        const numeData = this.str($(serverElement).attr("data-nume"));
-                        const typeData = this.str($(serverElement).attr("data-type"));
-                        const serverKey = `${postData}-${numeData}-${typeData}`;
-                        if (seenServers.has(serverKey) && quality.title === "unknown")
-                            return;
-                        const serverId = this.enrawr(`${postData}-${numeData}-${typeData}-${nonce}`);
-                        const href = this.generateHref("server", serverId);
-                        if (title.toLowerCase().includes(quality.title)) {
-                            seenServers.add(serverKey);
-                            quality.serverList.push({ title, serverId, href });
-                        }
-                        else {
-                            if (!fixedServerQualities.includes(title) && quality.title === "unknown") {
-                                seenServers.add(serverKey);
-                                quality.serverList.push({ title, serverId, href });
-                            }
-                        }
-                    }
+            $(".server_option ul li .east_player_option, .east_player_option").each((_, serverElement) => {
+                const $el = $(serverElement);
+                if ($el.hasClass("disabled") || $el.attr("style")?.includes("not-allowed"))
+                    return;
+                const postData = this.str($el.attr("data-post"));
+                const numeData = this.str($el.attr("data-nume"));
+                const typeData = this.str($el.attr("data-type"));
+                if (!postData)
+                    return;
+                const serverKey = `${postData}-${numeData}-${typeData}`;
+                if (seenServers.has(serverKey))
+                    return;
+                seenServers.add(serverKey);
+                const title = $el.text().trim();
+                const lowerTitle = title.toLowerCase();
+                const bucketKey = QUALITY_ORDER.find((q) => lowerTitle.includes(q)) ?? "unknown";
+                const serverId = this.enrawr(`${serverKey}-${nonce}`);
+                serverBuckets[bucketKey].push({
+                    title,
+                    serverId,
+                    href: this.generateHref("server", serverId),
                 });
             });
-            data.server.qualities = serverQualities;
-            const navigationElements = $(".naveps .nvs:not(.nvsc) a").toArray();
-            navigationElements.forEach((navigationElement, index) => {
+            data.server.qualities = ["unknown", ...QUALITY_ORDER].map((title) => ({
+                title,
+                serverList: serverBuckets[title],
+            }));
+            $(".naveps .nvs:not(.nvsc) a").each((index, navigationElement) => {
                 const card = this.parseLinkCard($(navigationElement), "episode");
-                if (card.slug !== "#") {
-                    if (index === 0) {
-                        data.prevEpisode = {
-                            title: "Prev",
-                            episodeId: card.slug,
-                            href: card.href,
-                            samehadakuUrl: card.samehadakuUrl,
-                        };
-                    }
-                    else {
-                        data.nextEpisode = {
-                            title: "Next",
-                            episodeId: card.slug,
-                            href: card.href,
-                            samehadakuUrl: card.samehadakuUrl,
-                        };
-                    }
+                if (card.slug === "#")
+                    return;
+                if (index === 0) {
+                    data.prevEpisode = {
+                        title: "Prev",
+                        episodeId: card.slug,
+                        href: card.href,
+                        samehadakuUrl: card.samehadakuUrl,
+                    };
+                }
+                else {
+                    data.nextEpisode = {
+                        title: "Next",
+                        episodeId: card.slug,
+                        href: card.href,
+                        samehadakuUrl: card.samehadakuUrl,
+                    };
                 }
             });
-            data.hasPrevEpisode = data.prevEpisode ? true : false;
-            data.hasNextEpisode = data.nextEpisode ? true : false;
+            data.hasPrevEpisode = Boolean(data.prevEpisode);
+            data.hasNextEpisode = Boolean(data.nextEpisode);
             data.movie.href = this.generateHref("movies");
             data.movie.samehadakuUrl = this.generateSourceUrl($(".widgets h3 .linkwidget").attr("href"));
-            const movieElements = $(".widgetseries ul li").toArray();
-            movieElements.forEach((movieElement) => {
+            $(".widgetseries ul li").each((_, movieElement) => {
                 const card = this.parseAnimeCard3($, $(movieElement));
-                data.movie.animeList.push(card);
+                if (card.title && card.animeId) {
+                    data.movie.animeList.push(card);
+                }
             });
-            const connectionElements = $(".desc a").toArray();
-            connectionElements.forEach((connectionElement) => {
+            $(".desc a").each((_, connectionElement) => {
                 const card = this.parseLinkCard($(connectionElement), "anime");
                 data.synopsis.connections?.push({
                     title: card.title,
@@ -524,10 +525,15 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
             });
             $(".desc a").remove();
             const paragraph = $(".desc").text().trim();
-            data.synopsis.paragraphs.push(paragraph);
-            const genreElements = $(".genre-info a").toArray();
-            genreElements.forEach((genreElement) => {
+            if (paragraph) {
+                data.synopsis.paragraphs.push(paragraph);
+            }
+            const seenGenres = new Set();
+            $(".flex.items-center.gap-1\\.5 a[href*='/genre/'], .genre-info a").each((_, genreElement) => {
                 const card = this.parseLinkCard($(genreElement), "genres");
+                if (!card.slug || seenGenres.has(card.slug))
+                    return;
+                seenGenres.add(card.slug);
                 data.genreList.push({
                     title: card.title,
                     genreId: card.slug,
@@ -535,22 +541,17 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
                     samehadakuUrl: card.samehadakuUrl,
                 });
             });
-            const animeElements = $(".lstepsiode ul li").toArray();
-            animeElements.forEach((animeElement) => {
-                const title = $(animeElement).find(".epsleft .lchx").text();
-                const poster = this.str($(animeElement).find(".epsright img").attr("src"));
-                const releaseDate = $(animeElement).find(".epsleft .date").text();
-                const oriUrl = $(animeElement).find(".epsright a").attr("href");
-                const samehadakuUrl = this.generateSourceUrl(oriUrl);
+            $(".lstepsiode ul li").each((_, animeElement) => {
+                const $item = $(animeElement);
+                const oriUrl = $item.find(".epsright a").attr("href");
                 const parsedEpisodeId = this.generateSlug(oriUrl);
-                const href = this.generateHref("episode", parsedEpisodeId);
                 data.recommendedEpisodeList.push({
-                    title,
-                    poster,
-                    releaseDate,
+                    title: $item.find(".epsleft .lchx").text(),
+                    poster: this.str($item.find(".epsright img").attr("src")),
+                    releaseDate: $item.find(".epsleft .date").text(),
                     episodeId: parsedEpisodeId,
-                    href,
-                    samehadakuUrl,
+                    href: this.generateHref("episode", parsedEpisodeId),
+                    samehadakuUrl: this.generateSourceUrl(oriUrl),
                 });
             });
             const isEmpty = !data.title && data.genreList.length === 0 && data.downloadUrl.formats.length === 0;
@@ -560,35 +561,69 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
     }
     async parseServerUrl(serverId, originUrl) {
         const data = { url: "" };
-        const serverIdArr = this.derawr(serverId).split("-");
-        const post = serverIdArr[0];
-        const nume = serverIdArr[1];
-        const type = serverIdArr[2];
-        const nonce = serverIdArr[3] || (await this.getFreshNonce());
-        const resultUrl = await belloFetch(`${this.baseUrl}/wp-admin/admin-ajax.php`, this.baseUrl, {
-            method: "POST",
-            responseType: "text",
-            form: {
-                action: "player_ajax",
-                nonce: nonce,
-                post: post || "",
-                nume: nume || "",
-                type: type || "",
-            },
-        });
-        if (!resultUrl)
-            setResponseError(400);
-        data.url = this.generateSrcFromIframeTag(resultUrl).replace(/&#038;/g, "&");
-        if (data.url.includes("api.wibufile.com")) {
-            data.url =
-                originUrl +
-                    path.join("/", this.baseUrlPath, `wibufile?url=${data.url}`).replace(/\\/g, "/");
+        const [post = "", nume = "", type = "", encodedNonce = ""] = this.derawr(serverId).split("-");
+        if (!post || !nume || !type) {
+            setResponseError(400, "serverId tidak valid");
         }
-        const isEmpty = !data.url || data.url === "No iframe found";
+        const requestPlayerIframe = async (nonce) => {
+            const resultUrl = await belloFetch(`${this.baseUrl}/wp-admin/admin-ajax.php`, this.baseUrl, {
+                method: "POST",
+                responseType: "text",
+                form: {
+                    action: "player_ajax",
+                    nonce,
+                    post,
+                    nume,
+                    type,
+                },
+            });
+            if (!resultUrl)
+                setResponseError(400);
+            return this.generateSrcFromIframeTag(resultUrl);
+        };
+        const initialNonce = encodedNonce || (await this.getFreshNonce());
+        let retried = false;
+        try {
+            data.url = await requestPlayerIframe(initialNonce);
+        }
+        catch (error) {
+            if (error instanceof FetchError && error.status === 403) {
+                retried = true;
+                const freshNonce = await this.getFreshNonce(true);
+                data.url = await requestPlayerIframe(freshNonce);
+            }
+            else {
+                throw error;
+            }
+        }
+        if (!retried && (!data.url || data.url === NO_IFRAME_FOUND)) {
+            const freshNonce = await this.getFreshNonce(true);
+            if (freshNonce && freshNonce !== initialNonce) {
+                data.url = await requestPlayerIframe(freshNonce);
+            }
+        }
+        if (data.url && data.url !== NO_IFRAME_FOUND) {
+            data.url = this.normalizeStreamingUrl(data.url, originUrl);
+        }
+        const isEmpty = !data.url || data.url === NO_IFRAME_FOUND;
         this.checkEmptyData(isEmpty);
         return data;
     }
     parseWibuFile(url) {
+        let parsed;
+        try {
+            parsed = new URL(url);
+        }
+        catch {
+            setResponseError(400, "parameter url tidak valid");
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            setResponseError(400, "protokol url tidak didukung");
+        }
+        const host = parsed.hostname.toLowerCase();
+        if (host !== "wibufile.com" && !host.endsWith(".wibufile.com")) {
+            setResponseError(400, "domain url tidak diizinkan");
+        }
         return belloFetch(url, this.baseUrl);
     }
     parseAnimeBatch(batchId) {
@@ -632,9 +667,12 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
             delete details["studio"];
             delete details["released"];
             delete details["genre"];
-            const genreElements = $(".flex.items-center.gap-1\\.5 a[href*='/genre/'], .infox .spe span a, a[href*='/genre/']").toArray();
+            let genreElements = $(".flex.items-center.gap-1\\.5 a[href*='/genre/'], .genre-info a, .infox .spe span a");
+            if (genreElements.length === 0) {
+                genreElements = $("main a[href*='/genre/'], article a[href*='/genre/']");
+            }
             const seenGenres = new Set();
-            genreElements.forEach((genreElement) => {
+            genreElements.each((_, genreElement) => {
                 const card = this.parseLinkCard($(genreElement), "genres");
                 if (!card.slug || seenGenres.has(card.slug))
                     return;
@@ -646,21 +684,19 @@ export default class SamehadakuParser extends SamehadakuParserExtra {
                     samehadakuUrl: card.samehadakuUrl,
                 });
             });
-            const animeElements = $(".widget-post .animepost, .widgetseries ul li, .anime-grid article.animepost").toArray();
-            animeElements.forEach((animeElement) => {
-                const title = this.str($(animeElement).find("a").attr("title"));
-                const poster = this.str($(animeElement).find("img").attr("src"));
-                const oriUrl = $(animeElement).find("a").attr("href");
-                const samehadakuUrl = this.generateSourceUrl(oriUrl);
+            $(".widget-post .animepost, .widgetseries ul li, .anime-grid article.animepost").each((_, animeElement) => {
+                const $el = $(animeElement);
+                const title = this.str($el.find("a").attr("title"));
+                const poster = this.str($el.find("img").attr("src"));
+                const oriUrl = $el.find("a").attr("href");
                 const animeId = this.generateSlug(oriUrl);
-                const href = this.generateHref("anime", animeId);
                 if (title && animeId) {
                     data.recommendedAnimeList.push({
                         title,
                         poster,
                         animeId,
-                        href,
-                        samehadakuUrl,
+                        href: this.generateHref("anime", animeId),
+                        samehadakuUrl: this.generateSourceUrl(oriUrl),
                     });
                 }
             });

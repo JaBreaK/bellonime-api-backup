@@ -21,7 +21,7 @@ export interface Home {
   top10: {
     href?: string;
     samehadakuUrl?: string;
-    animeList: ISPE.AnimeCard1[];
+    animeList: ISPE.Top10AnimeCard[];
   };
 }
 
@@ -51,6 +51,13 @@ export interface RecentEpisodes {
 export interface Animes {
   data: {
     animeList: ISPE.AnimeCard2[];
+  };
+  pagination?: Pagination;
+}
+
+export interface GenreAnimes {
+  data: {
+    animeList: (ISPE.AnimeCard1 | ISPE.AnimeCard2)[];
   };
   pagination?: Pagination;
 }

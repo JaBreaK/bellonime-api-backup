@@ -1,14 +1,11 @@
 import { asyncHandler } from "../../../helpers/asyncHandler.js";
-import generatePayload from "../../../helpers/payload.js";
-import { getPageParam, getQParam } from "../../../helpers/queryParams.js";
+import { sendData } from "../../../helpers/payload.js";
+import { getPageParam, getQParam, getSafeSlugParam } from "../../../helpers/queryParams.js";
 import { resolveViewPath, VIEW_FILE } from "../../../helpers/viewPath.js";
 import otakudesuInfo from "../info/otakudesuInfo.js";
 import OtakudesuParser from "../parsers/OtakudesuParser.js";
 const { baseUrl, baseUrlPath } = otakudesuInfo;
 const parser = new OtakudesuParser(baseUrl, baseUrlPath);
-function sendData(res, data, pagination) {
-    res.json(generatePayload(res, { data, pagination: pagination }));
-}
 const otakudesuController = {
     getMainView: asyncHandler((_req, res) => {
         res.sendFile(resolveViewPath(VIEW_FILE.ANIME_SOURCE));
@@ -40,21 +37,21 @@ const otakudesuController = {
         sendData(res, await parser.parseSearch(getQParam(req)));
     }),
     getGenreAnimes: asyncHandler(async (req, res) => {
-        const { genreId } = req.params;
+        const genreId = getSafeSlugParam(req, "genreId");
         const { data, pagination } = await parser.parseGenreAnimes(genreId, getPageParam(req));
         sendData(res, data, pagination);
     }),
     getAnimeDetails: asyncHandler(async (req, res) => {
-        sendData(res, await parser.parseAnimeDetails(req.params.animeId));
+        sendData(res, await parser.parseAnimeDetails(getSafeSlugParam(req, "animeId")));
     }),
     getAnimeEpisode: asyncHandler(async (req, res) => {
-        sendData(res, await parser.parseAnimeEpisode(req.params.episodeId));
+        sendData(res, await parser.parseAnimeEpisode(getSafeSlugParam(req, "episodeId")));
     }),
     getServerUrl: asyncHandler(async (req, res) => {
-        sendData(res, await parser.parseServerUrl(req.params.serverId));
+        sendData(res, await parser.parseServerUrl(getSafeSlugParam(req, "serverId")));
     }),
     getAnimeBatch: asyncHandler(async (req, res) => {
-        sendData(res, await parser.parseAnimeBatch(req.params.batchId));
+        sendData(res, await parser.parseAnimeBatch(getSafeSlugParam(req, "batchId")));
     }),
 };
 export default otakudesuController;

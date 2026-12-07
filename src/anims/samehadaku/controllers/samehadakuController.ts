@@ -1,19 +1,20 @@
-import type { Request, Response } from "express";
+import type { Request } from "express";
 
 import { asyncHandler } from "@helpers/asyncHandler.js";
-import generatePayload from "@helpers/payload.js";
-import { getOrderParam, getPageParam, getQParam, getUrlParam } from "@helpers/queryParams.js";
+import { sendData } from "@helpers/payload.js";
+import {
+  getOrderParam,
+  getPageParam,
+  getQParam,
+  getSafeSlugParam,
+  getUrlParam,
+} from "@helpers/queryParams.js";
 import { resolveViewPath, VIEW_FILE } from "@helpers/viewPath.js";
 import samehadakuInfo from "@samehadaku/info/samehadakuInfo.js";
 import SamehadakuParser from "@samehadaku/parsers/SamehadakuParser.js";
 
 const { baseUrl, baseUrlPath } = samehadakuInfo;
 const parser = new SamehadakuParser(baseUrl, baseUrlPath);
-
-/** Mengirim payload JSON standar berisi data hasil parse. */
-function sendData(res: Response, data: unknown, pagination?: unknown): void {
-  res.json(generatePayload(res, { data, pagination: pagination as never }));
-}
 
 /** Origin publik request; menghormati header proxy `x-forwarded-proto`. */
 function resolveOriginUrl(req: Request): string {
@@ -96,30 +97,36 @@ const samehadakuController = {
   }),
 
   getGenreAnimes: asyncHandler(async (req: Request, res) => {
-    const { genreId } = req.params;
+    const genreId = getSafeSlugParam(req, "genreId");
     const { data, pagination } = await parser.parseGenreAnimes(genreId, getPageParam(req));
 
     sendData(res, data, pagination);
   }),
 
   getAnimeDetails: asyncHandler(async (req: Request, res) => {
-    sendData(res, await parser.parseAnimeDetails(req.params.animeId));
+    sendData(res, await parser.parseAnimeDetails(getSafeSlugParam(req, "animeId")));
   }),
 
   getAnimeEpisode: asyncHandler(async (req: Request, res) => {
-    const data = await parser.parseAnimeEpisode(req.params.episodeId, resolveOriginUrl(req));
+    const data = await parser.parseAnimeEpisode(
+      getSafeSlugParam(req, "episodeId"),
+      resolveOriginUrl(req)
+    );
 
     sendData(res, data);
   }),
 
   getServerUrl: asyncHandler(async (req: Request, res) => {
-    const data = await parser.parseServerUrl(req.params.serverId, resolveOriginUrl(req));
+    const data = await parser.parseServerUrl(
+      getSafeSlugParam(req, "serverId"),
+      resolveOriginUrl(req)
+    );
 
     sendData(res, data);
   }),
 
   getAnimeBatch: asyncHandler(async (req: Request, res) => {
-    sendData(res, await parser.parseAnimeBatch(req.params.batchId));
+    sendData(res, await parser.parseAnimeBatch(getSafeSlugParam(req, "batchId")));
   }),
 
   getWibuFile: asyncHandler(async (req: Request, res) => {

@@ -7,42 +7,36 @@ import AnimeScraper from "@scrapers/AnimeScraper.js";
 
 export default class SamehadakuParserExtra extends AnimeScraper {
   protected parseAnimeCard1(el: Cheerio<Element>, to: "anime" | "batch"): ISPE.AnimeCard1 {
-    const data: ISPE.AnimeCard1 = {
-      title: "",
-      poster: "",
-      episodes: "",
-      releasedOn: "",
-      animeId: undefined,
-      batchId: undefined,
-      href: "",
-      samehadakuUrl: "",
-    };
-
     const oriUrl = el.find(".thumb a").attr("href");
     const titleLink = el.find(".dtla .entry-title a").attr("href");
-
-    data.title = el.find(".dtla .entry-title").text().trim();
-    data.poster = this.str(el.find(".thumb img").attr("src"));
 
     let episodes = "";
     el.find(".dtla span").each((_, s) => {
       const text = el.find(s).text();
       if (text.toLowerCase().includes("episode")) {
         episodes = text.replace(/episode/i, "").trim();
+        return false;
       }
     });
     if (!episodes) {
       episodes = el.find(".dtla span:not(.author) [itemprop=name]").text().trim();
     }
-    data.episodes = episodes;
 
-    data.releasedOn = el
-      .find(".dtla span:last")
-      .text()
-      .toLowerCase()
-      .replace("released on:", "")
-      .trim();
-    data.samehadakuUrl = this.generateSourceUrl(oriUrl);
+    const data: ISPE.AnimeCard1 = {
+      title: el.find(".dtla .entry-title").text().trim(),
+      poster: this.str(el.find(".thumb img").attr("src")),
+      episodes,
+      releasedOn: el
+        .find(".dtla span:last")
+        .text()
+        .toLowerCase()
+        .replace("released on:", "")
+        .trim(),
+      animeId: undefined,
+      batchId: undefined,
+      href: "",
+      samehadakuUrl: this.generateSourceUrl(oriUrl),
+    };
 
     if (to === "anime") {
       const actualAnimeUrl = titleLink || oriUrl;
@@ -62,33 +56,28 @@ export default class SamehadakuParserExtra extends AnimeScraper {
     el: Cheerio<Element>,
     to: "anime" | "batch"
   ): ISPE.AnimeCard2 {
+    const $animposx = el.find(".animposx");
+    const oriUrl = $animposx.find("a").attr("href");
+    const $thumbImg = $animposx.find(".content-thumb img");
+
     const data: ISPE.AnimeCard2 = {
-      title: "",
-      poster: "",
-      type: "",
-      score: "",
-      status: "",
+      title:
+        $animposx.find(".data .title").text().trim() ||
+        $animposx.find("a").attr("title")?.trim() ||
+        "",
+      poster:
+        this.str($thumbImg.attr("src")) ||
+        this.str($thumbImg.attr("data-src")) ||
+        this.str($animposx.find(".content-thumb [itemprop='image']").attr("src")),
+      type: $animposx.find(".content-thumb .type").text().trim(),
+      score: $animposx.find(".content-thumb .score, .score").first().text().trim(),
+      status: $animposx.find(".data .type").text().trim(),
       animeId: undefined,
       batchId: undefined,
       href: "",
-      samehadakuUrl: "",
+      samehadakuUrl: this.generateSourceUrl(oriUrl),
       genreList: [],
     };
-
-    const oriUrl = el.find(".animposx a").attr("href");
-
-    data.title =
-      el.find(".animposx .data .title").text().trim() ||
-      el.find(".animposx a").attr("title")?.trim() ||
-      "";
-    data.poster =
-      this.str(el.find(".animposx .content-thumb img").attr("src")) ||
-      this.str(el.find(".animposx .content-thumb img").attr("data-src")) ||
-      this.str(el.find(".animposx .content-thumb [itemprop='image']").attr("src"));
-    data.type = el.find(".animposx .content-thumb .type").text().trim();
-    data.score = el.find(".animposx .content-thumb .score, .animposx .score").text().trim();
-    data.status = el.find(".animposx .data .type").text().trim();
-    data.samehadakuUrl = this.generateSourceUrl(oriUrl);
 
     if (to === "anime") {
       data.animeId = this.generateSlug(oriUrl);
@@ -98,11 +87,8 @@ export default class SamehadakuParserExtra extends AnimeScraper {
       data.href = this.generateHref(to, data.batchId);
     }
 
-    const genreElements = el.find(".stooltip .genres a").toArray();
-
-    genreElements.forEach((genreElement) => {
+    el.find(".stooltip .genres a").each((_, genreElement) => {
       const card = this.parseLinkCard($(genreElement), "genres");
-
       data.genreList.push({
         title: card.title,
         genreId: card.slug,
@@ -115,31 +101,14 @@ export default class SamehadakuParserExtra extends AnimeScraper {
   }
 
   protected parseAnimeCard3($: CheerioAPI, el: Cheerio<Element>): ISPE.AnimeCard3 {
-    const data: ISPE.AnimeCard3 = {
-      title: "",
-      poster: "",
-      releaseDate: "",
-      animeId: "",
-      href: "",
-      samehadakuUrl: "",
-      genreList: [],
-    };
+    const $lftinfo = el.find(".lftinfo");
+    const oriUrl = $lftinfo.find("h2 a").attr("href");
+    const animeId = this.generateSlug(oriUrl);
 
-    const oriUrl = el.find(".lftinfo h2 a").attr("href");
-
-    data.title = el.find(".lftinfo h2").text();
-    data.poster = this.str(el.find(".imgseries img").attr("src"));
-    data.releaseDate = el.find(".lftinfo span:last").text().trim();
-    data.samehadakuUrl = this.generateSourceUrl(oriUrl);
-    data.animeId = this.generateSlug(oriUrl);
-    data.href = this.generateHref("anime", data.animeId);
-
-    const genreElements = el.find(".lftinfo span:first a").toArray();
-
-    genreElements.forEach((genreElement) => {
+    const genreList: ISPE.AnimeCard3["genreList"] = [];
+    $lftinfo.find("span:first a").each((_, genreElement) => {
       const card = this.parseLinkCard($(genreElement), "genres");
-
-      data.genreList.push({
+      genreList.push({
         title: card.title,
         genreId: card.slug,
         href: card.href,
@@ -147,78 +116,65 @@ export default class SamehadakuParserExtra extends AnimeScraper {
       });
     });
 
-    return data;
+    return {
+      title: $lftinfo.find("h2").text(),
+      poster: this.str(el.find(".imgseries img").attr("src")),
+      releaseDate: $lftinfo.find("span:last").text().trim(),
+      animeId,
+      href: this.generateHref("anime", animeId),
+      samehadakuUrl: this.generateSourceUrl(oriUrl),
+      genreList,
+    };
   }
 
   protected parseAnimeCard4(el: Cheerio<Element>): ISPE.AnimeCard4 {
-    const data: ISPE.AnimeCard4 = {
-      title: "",
-      poster: "",
-      type: "",
-      score: "",
-      estimation: "",
-      genres: "",
-      animeId: "",
-      href: "",
-      samehadakuUrl: "",
-    };
-
     const oriUrl = el.find("a").attr("href");
+    const animeId = this.generateSlug(oriUrl);
 
-    data.title = el.find(".data .title").text().trim();
-    data.poster = this.str(el.find(".content-thumb img").attr("src"));
-    data.type = el.find(".content-thumb .type").text();
-    data.score = el.find(".content-thumb .score").text().trim().replace("x", "");
-    data.estimation = el.find(".data_tw .ltseps").text().trim();
-    data.samehadakuUrl = this.generateSourceUrl(oriUrl);
-    data.animeId = this.generateSlug(oriUrl);
-    data.href = this.generateHref("anime", data.animeId);
-    data.genres = el.find(".data .type").text();
-
-    return data;
+    return {
+      title: el.find(".data .title").text().trim(),
+      poster: this.str(el.find(".content-thumb img").attr("src")),
+      type: el.find(".content-thumb .type").text(),
+      score: el.find(".content-thumb .score").text().trim().replace("x", ""),
+      estimation: el.find(".data_tw .ltseps").text().trim(),
+      genres: el.find(".data .type").text(),
+      animeId,
+      href: this.generateHref("anime", animeId),
+      samehadakuUrl: this.generateSourceUrl(oriUrl),
+    };
   }
 
   protected parseLinkCard(el: Cheerio<Element>, to: string): ISPE.LinkCard {
-    const data: ISPE.LinkCard = {
-      title: "",
-      slug: "",
-      href: "",
-      samehadakuUrl: "",
-    };
-
     const oriUrl = el.attr("href");
+    const slug = this.generateSlug(oriUrl);
 
-    data.title = el.text();
-    data.samehadakuUrl = this.generateSourceUrl(oriUrl);
-    data.slug = this.generateSlug(oriUrl);
-    data.href = this.generateHref(to, data.slug);
-
-    return data;
+    return {
+      title: el.text().trim(),
+      slug,
+      href: this.generateHref(to, slug),
+      samehadakuUrl: this.generateSourceUrl(oriUrl),
+    };
   }
 
   protected parseAnimeCard2List($: CheerioAPI, to: "anime" | "batch"): ISP.Animes["data"] {
-    const data: ISP.Animes["data"] = { animeList: [] };
-    const animeElements = $(
-      ".anime-grid article.animepost, .animpost .animepost, article.animepost, .animepost"
-    ).toArray();
+    const animeList: ISPE.AnimeCard2[] = [];
+    let animeElements = $(".anime-grid article.animepost, .animpost .animepost, article.animepost");
+    if (animeElements.length === 0) {
+      animeElements = $(".animepost");
+    }
 
-    animeElements.forEach((animeElement) => {
-      const card = this.parseAnimeCard2($, $(animeElement), to);
-
-      data.animeList.push(card);
+    animeElements.each((_, animeElement) => {
+      animeList.push(this.parseAnimeCard2($, $(animeElement), to));
     });
 
-    const isEmpty = data.animeList.length === 0;
+    this.checkEmptyData(animeList.length === 0);
 
-    this.checkEmptyData(isEmpty);
-
-    return data;
+    return { animeList };
   }
 
   protected parseDetails($: CheerioAPI): ISPE.InfoRecord {
     const details: ISPE.InfoRecord = {};
 
-    // New grid layout under Detail/Informasi Anime
     const detailHeading = $("h1, h2, h3, h4")
       .filter(
         (_, el) =>
@@ -231,19 +187,20 @@ export default class SamehadakuParserExtra extends AnimeScraper {
       : $(".infox .spe span");
 
     gridContainer.each((_, el) => {
-      const spans = $(el).find("span");
+      const $el = $(el);
+      const spans = $el.find("span");
       if (spans.length >= 2) {
-        let key = spans.first().text().replace(":", "").trim();
+        const key = this.toCamelCase(spans.first().text());
         const value = spans.last().text().trim();
-        key = this.toCamelCase(key);
-        details[key] = value;
-      } else {
-        let key = $(el).find("b").text();
-        if (key) {
-          const value = $(el).text().replace(key, "").replace(":", "").trim();
-          key = this.toCamelCase(key).replace(":", "");
-          details[key] = value;
-        }
+        if (key) details[key] = value;
+        return;
+      }
+
+      const rawKey = $el.find("b").text();
+      if (rawKey) {
+        const key = this.toCamelCase(rawKey);
+        const value = $el.text().replace(rawKey, "").replace(":", "").trim();
+        if (key) details[key] = value;
       }
     });
 
@@ -253,11 +210,10 @@ export default class SamehadakuParserExtra extends AnimeScraper {
   protected parseSynopsis($: CheerioAPI) {
     const synopsis: ISPE.Synopsis = { paragraphs: [], connections: [] };
     const container = $(".entry-content.entry-content-single, .desc").first();
-    const connectionElements = container.find("a").toArray();
+    if (container.length === 0) return synopsis;
 
-    connectionElements.forEach((connectionElement) => {
+    container.find("a").each((_, connectionElement) => {
       const card = this.parseLinkCard($(connectionElement), "anime");
-
       synopsis.connections?.push({
         title: card.title,
         animeId: card.slug,
@@ -269,9 +225,9 @@ export default class SamehadakuParserExtra extends AnimeScraper {
     const cloned = container.clone();
     cloned.find("a").remove();
 
-    const paragraphElements = cloned.find("p").toArray();
+    const paragraphElements = cloned.find("p");
     if (paragraphElements.length > 0) {
-      paragraphElements.forEach((paragraphElement) => {
+      paragraphElements.each((_, paragraphElement) => {
         const text = $(paragraphElement).text().trim();
         if (text) synopsis.paragraphs.push(text);
       });
@@ -285,27 +241,26 @@ export default class SamehadakuParserExtra extends AnimeScraper {
 
   protected parseDownloadUrl($: CheerioAPI) {
     const downloadUrl: { formats: Format[] } = { formats: [] };
-    const downloadElements = $(".download-eps").toArray();
 
-    downloadElements.forEach((downloadElement) => {
-      const title = $(downloadElement).find("p").text();
-
+    $(".download-eps").each((_, downloadElement) => {
+      const $dl = $(downloadElement);
+      const title = $dl.find("p").text();
       const qualities: Quality[] = [];
-      const qualityElements = $(downloadElement).find("ul li").toArray();
 
-      qualityElements.forEach((qualityElement) => {
-        const title = $(qualityElement).find("strong").text();
+      $dl.find("ul li").each((__, qualityElement) => {
+        const $q = $(qualityElement);
+        const qTitle = $q.find("strong").text();
         const urls: Url[] = [];
-        const urlElements = $(qualityElement).find("span a").toArray();
 
-        urlElements.forEach((urlElement) => {
-          const title = $(urlElement).text();
-          const url = this.str($(urlElement).attr("href"));
-
-          urls.push({ title, url });
+        $q.find("span a").each((___, urlElement) => {
+          const $a = $(urlElement);
+          urls.push({
+            title: $a.text(),
+            url: this.str($a.attr("href")),
+          });
         });
 
-        qualities.push({ title, urls });
+        qualities.push({ title: qTitle, urls });
       });
 
       downloadUrl.formats.push({ title, qualities });
@@ -315,66 +270,54 @@ export default class SamehadakuParserExtra extends AnimeScraper {
   }
 
   protected parsePagination($: CheerioAPI): Pagination | undefined {
-    const data: Pagination = {
-      currentPage: 1,
-      hasPrevPage: false,
-      prevPage: null,
-      hasNextPage: false,
-      nextPage: null,
-      totalPages: 1,
-    };
-
     const firstSpanEl = $(".pagination span:first")
       .text()
       .toLowerCase()
       .split(" ")
       .filter((str) => str !== "" && !isNaN(Number(str.trim())));
 
-    data.currentPage = Number(firstSpanEl[0]) || 1;
-    data.totalPages = Number(firstSpanEl[1]) || 1;
-    data.prevPage = data.currentPage - 1 || null;
-    data.hasPrevPage = data.prevPage ? true : false;
-    data.nextPage = data.currentPage + 1 <= data.totalPages ? data.currentPage + 1 : null;
-    data.hasNextPage = data.nextPage ? true : false;
+    const currentPage = Number(firstSpanEl[0]) || 1;
+    const totalPages = Number(firstSpanEl[1]) || 1;
+    const prevPage = currentPage - 1 || null;
+    const nextPage = currentPage + 1 <= totalPages ? currentPage + 1 : null;
 
-    if (!data.currentPage && !data.totalPages && !data.prevPage && !data.nextPage) {
+    if (!currentPage && !totalPages && !prevPage && !nextPage) {
       return undefined;
     }
 
-    return data;
+    return {
+      currentPage,
+      hasPrevPage: Boolean(prevPage),
+      prevPage,
+      hasNextPage: Boolean(nextPage),
+      nextPage,
+      totalPages,
+    };
   }
 
   protected parseTop10Card(el: Cheerio<Element>): ISPE.Top10AnimeCard {
     const linkEl = el.find("a.series");
-
     const oriUrl = linkEl.attr("href") || "";
     const posterUrl = linkEl.find("img").attr("src") || "";
     const rankText = linkEl.find(".is-topten").text().replace("TOP", "").trim();
+    const animeId = this.generateSlug(oriUrl) || "";
 
-    const data: ISPE.Top10AnimeCard = {
+    return {
       rank: Number(rankText) || 0,
       title: linkEl.find(".judul").text(),
       poster: this.str(posterUrl) || "",
       score: linkEl.find(".rating").text().trim(),
-
-      // TAMBAHKAN FALLBACK DI SINI
-      animeId: this.generateSlug(oriUrl) || "",
-      href: this.generateHref("anime", this.generateSlug(oriUrl) || "") || "",
+      animeId,
+      href: this.generateHref("anime", animeId) || "",
       samehadakuUrl: this.generateSourceUrl(oriUrl) || "",
     };
-
-    return data;
   }
+
   public parseTop10List($: CheerioAPI): ISPE.Top10AnimeCard[] {
     const animeList: ISPE.Top10AnimeCard[] = [];
 
-    // Selector untuk menargetkan setiap item <li> di dalam widget Top 10
-    const animeElements = $(".widget_senction .topten-animesu ul li").toArray();
-
-    animeElements.forEach((animeElement) => {
-      // Panggil parser untuk satu kartu
-      const card = this.parseTop10Card($(animeElement));
-      animeList.push(card);
+    $(".widget_senction .topten-animesu ul li").each((_, animeElement) => {
+      animeList.push(this.parseTop10Card($(animeElement)));
     });
 
     return animeList;

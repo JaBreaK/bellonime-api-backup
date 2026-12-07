@@ -4,38 +4,29 @@ import type { Pagination } from "@helpers/payload.js";
 import { getFinalUrl, getFinalUrls } from "@services/dataFetcher.js";
 import AnimeScraper from "@scrapers/AnimeScraper.js";
 import { Options } from "got-scraping";
+import { FETCH } from "@configs/constants.js";
 
 export default class OtakudesuParserExtra extends AnimeScraper {
   protected parseAnimeCard1(el: Cheerio<Element>): IOPE.AnimeCard1 {
-    const data: IOPE.AnimeCard1 = {
-      title: "",
-      poster: "",
-      episodes: 0,
-      score: "",
-      lastReleaseDate: "",
-      animeId: "",
-      href: "",
-      otakudesuUrl: "",
-    };
-
     const oriUrl = el.find("a").attr("href");
+    const animeId = this.generateSlug(oriUrl);
 
-    data.title = el.find(".jdlflm").text();
-    data.poster = this.str(el.find("img").attr("src"));
-    data.episodes = this.num(el.find(".epz").text().replace("Episode", "").trim());
-    data.score = el.find(".epztipe").text().trim();
-    data.lastReleaseDate = el.find(".newnime").text();
-    data.otakudesuUrl = this.generateSourceUrl(oriUrl);
-    data.animeId = this.generateSlug(oriUrl);
-    data.href = this.generateHref("anime", data.animeId);
-
-    return data;
+    return {
+      title: el.find(".jdlflm").text(),
+      poster: this.str(el.find("img").attr("src")),
+      episodes: this.num(el.find(".epz").text().replace("Episode", "").trim()),
+      score: el.find(".epztipe").text().trim(),
+      lastReleaseDate: el.find(".newnime").text(),
+      animeId,
+      href: this.generateHref("anime", animeId),
+      otakudesuUrl: this.generateSourceUrl(oriUrl),
+    };
   }
 
   protected parseAnimeCard2(el: Cheerio<Element>): IOPE.AnimeCard2 {
     const card = this.parseAnimeCard1(el);
 
-    const data: IOPE.AnimeCard2 = {
+    return {
       title: card.title,
       poster: card.poster,
       episodes: card.episodes,
@@ -45,115 +36,90 @@ export default class OtakudesuParserExtra extends AnimeScraper {
       href: card.href,
       otakudesuUrl: card.otakudesuUrl,
     };
-
-    return data;
   }
 
   protected parseAnimeCard3($: CheerioAPI, el: Cheerio<Element>): IOPE.AnimeCard3 {
     const info = el.find(".set");
-
-    const data: IOPE.AnimeCard3 = {
-      title: "",
-      poster: "",
-      status: "",
-      score: "",
-      animeId: "",
-      href: "",
-      otakudesuUrl: "",
-      genreList: [],
-    };
-
     const oriUrl = el.find("h2 a").attr("href");
+    const animeId = this.generateSlug(oriUrl);
 
-    data.title = el.find("h2").text();
-    data.poster = this.str(el.find("img").attr("src"));
-    data.status = $(info[1]).text().replace("Status :", "").trim();
-    data.score = $(info[2]).text().replace("Rating :", "").trim();
-    data.otakudesuUrl = this.generateSourceUrl(oriUrl);
-    data.animeId = this.generateSlug(oriUrl);
-    data.href = this.generateHref("anime", data.animeId);
-
-    const genreElements = $(info[0]).find("a").toArray();
-
-    genreElements.forEach((genreElement) => {
-      const card = this.parseLinkCard($(genreElement), "genres");
-
-      data.genreList.push({
-        title: card.title,
-        genreId: card.slug,
-        href: card.href,
-        otakudesuUrl: card.otakudesuUrl,
+    const genreList = $(info[0])
+      .find("a")
+      .toArray()
+      .map((genreElement) => {
+        const card = this.parseLinkCard($(genreElement), "genres");
+        return {
+          title: card.title,
+          genreId: card.slug,
+          href: card.href,
+          otakudesuUrl: card.otakudesuUrl,
+        };
       });
-    });
 
-    return data;
+    return {
+      title: el.find("h2").text(),
+      poster: this.str(el.find("img").attr("src")),
+      status: $(info[1]).text().replace("Status :", "").trim(),
+      score: $(info[2]).text().replace("Rating :", "").trim(),
+      animeId,
+      href: this.generateHref("anime", animeId),
+      otakudesuUrl: this.generateSourceUrl(oriUrl),
+      genreList,
+    };
   }
 
-  protected async parseAnimeCard4($: CheerioAPI, el: Cheerio<Element>): Promise<IOPE.AnimeCard4> {
-    const data: IOPE.AnimeCard4 = {
-      title: "",
-      poster: "",
-      studios: "",
-      score: "",
-      episodes: 0,
-      season: "",
-      animeId: "",
-      href: "",
-      otakudesuUrl: "",
-      synopsis: { paragraphs: [] },
-      genreList: [],
-    };
-
+  protected parseAnimeCard4($: CheerioAPI, el: Cheerio<Element>): IOPE.AnimeCard4 {
     const s = ".col-anime-";
     const oriUrl = el.find(`${s}title a`).attr("href");
+    const animeId = this.generateSlug(oriUrl);
 
-    data.title = el.find(`${s}title a`).text();
-    data.poster = this.str(el.find(`${s}cover img`).attr("src"));
-    data.studios = el.find(`${s}studio`).text();
-    data.score = el.find(`${s}rating`).text();
-    data.episodes = this.num(el.find(`${s}eps`).text().replace("Eps", "").trim());
-    data.season = el.find(`${s}date`).text();
-    data.otakudesuUrl = this.generateSourceUrl(oriUrl);
-    data.animeId = this.generateSlug(oriUrl);
-    data.href = this.generateHref("anime", data.animeId);
-    data.synopsis = await this.parseSynopsis($, el.find(".col-synopsis p"), false);
-
-    delete data.synopsis["connections"];
-
-    const genreElements = el.find(".col-anime-genre a").toArray();
-
-    genreElements.forEach((genreElement) => {
-      const card = this.parseLinkCard($(genreElement), "genres");
-
-      data.genreList.push({
-        title: card.title,
-        genreId: card.slug,
-        href: card.href,
-        otakudesuUrl: card.otakudesuUrl,
-      });
+    const paragraphs: string[] = [];
+    el.find(".col-synopsis p").each((_, p) => {
+      const $p = $(p);
+      if ($p.text() && $p.find("a").length === 0) {
+        paragraphs.push($p.text());
+      }
     });
 
-    return data;
+    const genreList = el
+      .find(".col-anime-genre a")
+      .toArray()
+      .map((genreElement) => {
+        const card = this.parseLinkCard($(genreElement), "genres");
+        return {
+          title: card.title,
+          genreId: card.slug,
+          href: card.href,
+          otakudesuUrl: card.otakudesuUrl,
+        };
+      });
+
+    return {
+      title: el.find(`${s}title a`).text(),
+      poster: this.str(el.find(`${s}cover img`).attr("src")),
+      studios: el.find(`${s}studio`).text(),
+      score: el.find(`${s}rating`).text(),
+      episodes: this.num(el.find(`${s}eps`).text().replace("Eps", "").trim()),
+      season: el.find(`${s}date`).text(),
+      animeId,
+      href: this.generateHref("anime", animeId),
+      otakudesuUrl: this.generateSourceUrl(oriUrl),
+      synopsis: { paragraphs },
+      genreList,
+    };
   }
 
   protected parseAnimeCard5(el: Cheerio<Element>): IOPE.AnimeCard5 {
-    const data: IOPE.AnimeCard5 = {
-      title: "",
-      poster: "",
-      animeId: "",
-      href: "",
-      otakudesuUrl: "",
-    };
-
     const oriUrl = el.find("a").attr("href");
+    const animeId = this.generateSlug(oriUrl);
 
-    data.title = el.find(".judul-anime").text();
-    data.poster = this.str(el.find("img").attr("src"));
-    data.otakudesuUrl = this.generateSourceUrl(oriUrl);
-    data.animeId = this.generateSlug(oriUrl);
-    data.href = this.generateHref("anime", data.animeId);
-
-    return data;
+    return {
+      title: el.find(".judul-anime").text(),
+      poster: this.str(el.find("img").attr("src")),
+      animeId,
+      href: this.generateHref("anime", animeId),
+      otakudesuUrl: this.generateSourceUrl(oriUrl),
+    };
   }
 
   protected async parseSynopsis(
@@ -161,79 +127,78 @@ export default class OtakudesuParserExtra extends AnimeScraper {
     el: Cheerio<Element>,
     withConnections: boolean
   ): Promise<IOPE.Synopsis> {
-    interface TemporaryData {
-      connections: { title: string }[];
-    }
-
     const data: IOPE.Synopsis = { paragraphs: [], connections: [] };
-    const temporaryData: TemporaryData = { connections: [] };
-    const otakudesuUrls: string[] = [];
-    const mainElements = el.toArray();
+    const pendingConnections: { title: string; rawUrl: string }[] = [];
 
-    for (let i = 0; i < mainElements.length; i++) {
-      const mainElement = mainElements[i];
-      const el = $(mainElement);
-      const connectionElements = el.find("a").toArray();
+    el.each((_, mainElement) => {
+      const $p = $(mainElement);
+      const text = $p.text();
+      if (!text) return;
 
-      if (el.text()) {
-        if (connectionElements.length === 0) {
-          const synopsisText = el.text();
+      const connectionElements = $p.find("a").toArray();
+      if (connectionElements.length === 0) {
+        data.paragraphs.push(text);
+        return;
+      }
 
-          data.paragraphs.push(synopsisText);
-        } else {
-          if (withConnections) {
-            for (let j = 0; j < connectionElements.length; j++) {
-              const el = $(connectionElements[j]);
-              const title = el.text();
-              const otakudesuUrl = el.attr("href") || this.baseUrl;
-
-              temporaryData.connections.push({ title });
-
-              const source = this.baseUrlPath;
-
-              if (otakudesuUrl.includes(source)) {
-                const query = this.generateSlug(otakudesuUrl);
-
-                otakudesuUrls.push(this.baseUrl + "?p=" + query);
-              } else {
-                const originalUrl = await getFinalUrl(otakudesuUrl, this.baseUrl);
-
-                if (originalUrl.includes("?p=")) {
-                  if (!originalUrl.includes(this.baseUrl)) {
-                    const query = this.generateSlug(originalUrl);
-
-                    otakudesuUrls.push(this.baseUrl + query);
-                  } else {
-                    otakudesuUrls.push(originalUrl);
-                  }
-                }
-              }
-            }
-
-            const originalUrls = await getFinalUrls(otakudesuUrls, this.baseUrl, {
-              options: new Options({ timeout: { request: 10000 } }),
-            });
-
-            const finalConnections: IOPE.AnimeLinkCard[] = [];
-
-            for (let k = 0; k < originalUrls.length; k++) {
-              const title = temporaryData.connections[k].title;
-              const oriUrl = originalUrls[k];
-              const otakudesuUrl = this.generateSourceUrl(oriUrl);
-              const animeId = this.generateSlug(oriUrl);
-              const href = this.generateHref("anime", animeId);
-
-              finalConnections.push({
-                title,
-                animeId,
-                href,
-                otakudesuUrl,
-              });
-            }
-
-            data.connections = finalConnections;
-          }
+      if (withConnections) {
+        for (const connEl of connectionElements) {
+          const $conn = $(connEl);
+          pendingConnections.push({
+            title: $conn.text(),
+            rawUrl: $conn.attr("href") || this.baseUrl,
+          });
         }
+      }
+    });
+
+    if (withConnections && pendingConnections.length > 0) {
+      const resolveOptions = new Options({ timeout: { request: FETCH.RESOLVE_URL_TIMEOUT_MS } });
+      const resolvedTargets = await Promise.all(
+        pendingConnections.map(async ({ rawUrl }) => {
+          if (rawUrl.includes(this.baseUrlPath)) {
+            const query = this.generateSlug(rawUrl);
+            return `${this.baseUrl}?p=${query}`;
+          }
+
+          const originalUrl = await getFinalUrl(
+            rawUrl,
+            this.baseUrl,
+            resolveOptions
+          ).catch(() => rawUrl);
+
+          if (!originalUrl.includes("?p=")) return null;
+
+          return originalUrl.includes(this.baseUrl)
+            ? originalUrl
+            : `${this.baseUrl}${this.generateSlug(originalUrl)}`;
+        })
+      );
+
+      const validItems: { title: string; targetUrl: string }[] = [];
+      for (let i = 0; i < pendingConnections.length; i++) {
+        const targetUrl = resolvedTargets[i];
+        if (targetUrl) {
+          validItems.push({ title: pendingConnections[i].title, targetUrl });
+        }
+      }
+
+      if (validItems.length > 0) {
+        const originalUrls = await getFinalUrls(
+          validItems.map((item) => item.targetUrl),
+          this.baseUrl,
+          { options: resolveOptions }
+        );
+
+        data.connections = originalUrls.map((oriUrl, idx) => {
+          const animeId = this.generateSlug(oriUrl);
+          return {
+            title: validItems[idx].title,
+            animeId,
+            href: this.generateHref("anime", animeId),
+            otakudesuUrl: this.generateSourceUrl(oriUrl),
+          };
+        });
       }
     }
 
@@ -241,84 +206,70 @@ export default class OtakudesuParserExtra extends AnimeScraper {
   }
 
   protected parseLinkCard(el: Cheerio<Element>, to: string): IOPE.LinkCard {
-    const data: IOPE.LinkCard = {
-      title: "",
-      slug: "",
-      href: "",
-      otakudesuUrl: "",
-    };
-
     const oriUrl = el.attr("href");
+    const slug = this.generateSlug(oriUrl);
 
-    data.title = el.text().trim();
-    data.otakudesuUrl = this.generateSourceUrl(oriUrl);
-    data.slug = this.generateSlug(oriUrl);
-    data.href = this.generateHref(to, data.slug);
-
-    return data;
+    return {
+      title: el.text().trim(),
+      slug,
+      href: this.generateHref(to, slug),
+      otakudesuUrl: this.generateSourceUrl(oriUrl),
+    };
   }
 
   protected parseDetails($: CheerioAPI, el: Cheerio<Element>): IOPE.Details {
     const data: IOPE.Details = { info: {}, genreList: [] };
-    const infoElements = el.toArray();
 
-    infoElements.forEach((infoElement) => {
-      const el = $(infoElement);
+    el.each((_, infoElement) => {
+      const $el = $(infoElement);
+      const rawKey = $el.find("b").text();
+      const key = this.toCamelCase(rawKey);
+      const value = $el.text().replaceAll(rawKey, "").replaceAll(":", "").trim();
 
-      let key = el.find("b").text();
-
-      const value = el.text().replaceAll(key, "").replaceAll(":", "").trim();
-
-      key = this.toCamelCase(key);
-
-      if (!key.includes("genre")) data.info[key] = value;
-
-      if (key.includes("genre")) {
-        const genreElements = el.find("a").toArray();
-
-        genreElements.forEach((genreElement) => {
-          const card = this.parseLinkCard($(genreElement), "genres");
-
-          data.genreList.push({
-            title: card.title,
-            genreId: card.slug,
-            href: card.href,
-            otakudesuUrl: card.otakudesuUrl,
-          });
-        });
+      if (!key.includes("genre")) {
+        data.info[key] = value;
+        return;
       }
+
+      $el.find("a").each((__, genreElement) => {
+        const card = this.parseLinkCard($(genreElement), "genres");
+        data.genreList.push({
+          title: card.title,
+          genreId: card.slug,
+          href: card.href,
+          otakudesuUrl: card.otakudesuUrl,
+        });
+      });
     });
 
     return data;
   }
 
   protected parsePagination($: CheerioAPI): Pagination | undefined {
-    const data: Pagination = {
-      currentPage: 1,
-      hasPrevPage: false,
-      prevPage: null,
-      hasNextPage: false,
-      nextPage: null,
-      totalPages: 1,
-    };
+    const currentPage = this.num($('.pagination [aria-current="page"]').text()) || 1;
 
-    data.currentPage = this.num($('.pagination [aria-current="page"]').text()) || 1;
+    const prevHref = this.str($(".pagination .prev").attr("href"));
+    const prevParts = prevHref ? prevHref.split("/") : [];
+    const prevPage = prevParts.length >= 2 ? this.num(prevParts[prevParts.length - 2]) : null;
 
-    const prevPage: string | number | boolean = this.str($(".pagination .prev").attr("href"));
-    data.prevPage = this.num(prevPage.split("/")[prevPage.split("/").length - 2]);
-    data.hasPrevPage = data.prevPage ? true : false;
+    const nextHref = this.str($(".pagination .next").attr("href"));
+    const nextParts = nextHref ? nextHref.split("/") : [];
+    const nextPage = nextParts.length >= 2 ? this.num(nextParts[nextParts.length - 2]) : null;
 
-    const nextPage: string | number | boolean = this.str($(".pagination .next").attr("href"));
-    data.nextPage = this.num(nextPage.split("/")[nextPage.split("/").length - 2]);
-    data.hasNextPage = data.nextPage ? true : false;
-
-    data.totalPages =
+    const totalPages =
       this.num($(".pagination .page-numbers:not(.prev,.next,.dots):last").text()) || 1;
 
-    if (!data.currentPage && !data.prevPage && !data.nextPage && !data.totalPages) {
+    if (!currentPage && !prevPage && !nextPage && !totalPages) {
       return undefined;
     }
 
-    return data;
+    return {
+      currentPage,
+      hasPrevPage: Boolean(prevPage),
+      prevPage,
+      hasNextPage: Boolean(nextPage),
+      nextPage,
+      totalPages,
+    };
   }
 }

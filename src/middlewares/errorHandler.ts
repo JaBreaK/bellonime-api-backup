@@ -11,10 +11,10 @@ interface StatusCarryingError {
 const DEFAULT_STATUS = 500;
 
 /**
- * 404 adalah kondisi normal (favicon.ico, sw.js, salah ketik URL), bukan bug.
+ * 400 & 404 adalah kondisi normal dari input client, bukan bug server.
  * Stack trace-nya hanya membuat log ramai tanpa memberi informasi berguna.
  */
-const QUIET_STATUSES = new Set([404]);
+const QUIET_STATUSES = new Set([400, 404]);
 
 function isProduction(): boolean {
   return process.env.NODE_ENV === "production";
@@ -23,7 +23,7 @@ function isProduction(): boolean {
 function resolveStatus(err: unknown): number {
   const status = (err as StatusCarryingError)?.status;
 
-  return typeof status === "number" ? status : DEFAULT_STATUS;
+  return typeof status === "number" && status >= 400 && status <= 599 ? status : DEFAULT_STATUS;
 }
 
 function resolveMessage(err: unknown): string {
@@ -42,10 +42,17 @@ function buildDebugData(err: unknown, req: Request, status: number) {
   };
 }
 
-function logError(err: unknown, req: Request, message: string, status: number): void {
+function logError(
+  err: unknown,
+  req: Request,
+  res: Response,
+  message: string,
+  status: number
+): void {
   if (isProduction() || QUIET_STATUSES.has(status)) return;
 
-  console.error(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+  const requestId = String(res.locals?.requestId ?? "-");
+  console.error(`[${new Date().toISOString()}] [${requestId}] ${req.method} ${req.url}`);
   console.error("Message:", message);
 
   if (err instanceof Error && err.stack) {
@@ -58,12 +65,17 @@ export default function errorHandler(
   err: unknown,
   req: Request,
   res: Response,
-  _next: NextFunction
+  next: NextFunction
 ): void {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
   const status = resolveStatus(err);
   const message = resolveMessage(err);
 
-  logError(err, req, message, status);
+  logError(err, req, res, message, status);
 
   res.status(status).json(
     generatePayload(res, {

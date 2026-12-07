@@ -13,3 +13,6 @@ export default function generatePayload(res, props) {
         pagination: props?.pagination ?? null,
     };
 }
+export function sendData(res, data, pagination) {
+    res.json(generatePayload(res, { data, pagination }));
+}

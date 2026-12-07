@@ -1,6 +1,6 @@
 import path from "path";
 
-import { load, type CheerioAPI } from "cheerio";
+import { load, type CheerioAPI, type CheerioOptions } from "cheerio";
 import type { Options } from "got-scraping";
 
 import animeConfig from "@configs/animeConfig.js";
@@ -11,15 +11,29 @@ import { belloFetch } from "@services/dataFetcher.js";
 /** Alfabet yang dipakai cipher `encodeId` / `decodeId`. */
 const CIPHER_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const CIPHER_SHIFT = 5;
-const IFRAME_SRC_PATTERN = /<iframe[^>]+src="([^"]+)"/i;
+const IFRAME_SRC_PATTERN = /<iframe[^>]+src=["']([^"']+)["']/i;
+const TRAILING_SLASHES_PATTERN = /\/+$/;
+
+function buildShiftMap(shift: number): Map<string, string> {
+  const map = new Map<string, string>();
+  const len = CIPHER_ALPHABET.length;
+  for (let i = 0; i < len; i++) {
+    map.set(CIPHER_ALPHABET[i], CIPHER_ALPHABET[(i + shift + len) % len]);
+  }
+  return map;
+}
+
+const ENCODE_MAP = buildShiftMap(CIPHER_SHIFT);
+const DECODE_MAP = buildShiftMap(-CIPHER_SHIFT);
+const CHEERIO_FAST_OPTIONS = { _useHtmlParser2: true } as CheerioOptions;
 
 interface ScrapeProps<T> {
   path: string;
   initialData: T;
-  axiosConfig?: Options;
+  requestOptions?: Options;
 }
 
-type ScrapeParser<T> = ($: CheerioAPI, data: T) => Promise<T>;
+type ScrapeParser<T> = ($: CheerioAPI, data: T, html: string) => Promise<T>;
 
 /**
  * Base class untuk seluruh parser sumber anime.
@@ -39,7 +53,7 @@ export default class AnimeScraper {
 
   /** Menghapus semua garis miring di akhir string. */
   private static stripTrailingSlashes(value: string): string {
-    return value.replace(/\/+$/, "");
+    return value.replace(TRAILING_SLASHES_PATTERN, "");
   }
 
   private deepCopy<T>(value: T): T {
@@ -54,6 +68,8 @@ export default class AnimeScraper {
 
   private joinBaseUrl(baseUrl: string, urlOrPath?: string): string {
     if (!urlOrPath) return baseUrl;
+
+    if (urlOrPath.startsWith(baseUrl)) return urlOrPath;
 
     if (urlOrPath.includes(baseUrl)) {
       return baseUrl + urlOrPath.replace(baseUrl, "");
@@ -78,11 +94,11 @@ export default class AnimeScraper {
 
   /** Mengambil segmen terakhir sebuah URL sebagai slug. */
   protected generateSlug(url?: string): string {
-    if (typeof url !== "string") return "";
+    if (typeof url !== "string" || !url) return "";
 
-    const segments = url.split("/").filter(Boolean);
-
-    return segments.at(-1)?.trim() || "";
+    const trimmed = AnimeScraper.stripTrailingSlashes(url.trim());
+    const lastSlash = trimmed.lastIndexOf("/");
+    return (lastSlash === -1 ? trimmed : trimmed.slice(lastSlash + 1)).trim();
   }
 
   /** URL sumber asli; dikembalikan hanya jika diaktifkan lewat config. */
@@ -96,6 +112,28 @@ export default class AnimeScraper {
   protected generateHref(...paths: string[]): string | undefined {
     if (!animeConfig.response.href) return undefined;
 
+    // Fast path untuk slug/segmen sederhana agar tidak memanggil path.join ribuan kali
+    if (paths.length === 1) {
+      const p = paths[0];
+      if (p && p[0] !== "/" && p[p.length - 1] !== "/" && !p.includes("\\")) {
+        return `${this.baseUrlPath}/${p}`;
+      }
+    } else if (paths.length === 2) {
+      const [a, b] = paths;
+      if (
+        a &&
+        b &&
+        a[0] !== "/" &&
+        a[a.length - 1] !== "/" &&
+        b[0] !== "/" &&
+        b[b.length - 1] !== "/" &&
+        !a.includes("\\") &&
+        !b.includes("\\")
+      ) {
+        return `${this.baseUrlPath}/${a}/${b}`;
+      }
+    }
+
     return this.joinUrlPath([this.baseUrlPath, ...paths]);
   }
 
@@ -106,13 +144,15 @@ export default class AnimeScraper {
 
   /** Mengubah label sumber (mis. "Total Episode") menjadi key camelCase. */
   protected toCamelCase(value: string): string {
-    return value
-      .split(" ")
+    const cleaned = value.replace(/[!@#$%^&*:]/g, "").trim();
+    if (!cleaned) return "";
+
+    return cleaned
+      .split(/\s+/)
       .map((word, index) =>
         index === 0 ? word.toLowerCase() : `${word.charAt(0).toUpperCase()}${word.slice(1)}`
       )
-      .join(" ")
-      .replace(/[!@#$%^&*]| /g, "");
+      .join("");
   }
 
   /** Melempar 404 bila hasil scrape dianggap kosong. */
@@ -121,20 +161,12 @@ export default class AnimeScraper {
   }
 
   /** Caesar cipher sederhana untuk menyamarkan id server sumber. */
-  private static shiftCharacters(input: string, shift: number): string {
+  private static mapCharacters(input: string, map: Map<string, string>): string {
     let output = "";
 
-    for (const char of input) {
-      const index = CIPHER_ALPHABET.indexOf(char);
-
-      if (index === -1) {
-        output += char;
-        continue;
-      }
-
-      const length = CIPHER_ALPHABET.length;
-
-      output += CIPHER_ALPHABET[(index + shift + length) % length];
+    for (let i = 0; i < input.length; i++) {
+      const char = input[i];
+      output += map.get(char) ?? char;
     }
 
     return output;
@@ -142,12 +174,12 @@ export default class AnimeScraper {
 
   /** Menyandikan id server agar tidak terekspos apa adanya. */
   protected enrawr(input: string): string {
-    return AnimeScraper.shiftCharacters(input, CIPHER_SHIFT);
+    return AnimeScraper.mapCharacters(input, ENCODE_MAP);
   }
 
   /** Kebalikan dari {@link enrawr}. */
   protected derawr(input: string): string {
-    return AnimeScraper.shiftCharacters(input, -CIPHER_SHIFT);
+    return AnimeScraper.mapCharacters(input, DECODE_MAP);
   }
 
   /** Mengambil halaman sumber lalu menjalankan parser Cheerio di atasnya. */
@@ -160,11 +192,11 @@ export default class AnimeScraper {
       {
         method: "GET",
         responseType: "text",
-        ...props.axiosConfig,
+        ...props.requestOptions,
       } as unknown as Options,
       this.useCookie
     );
 
-    return parser(load(html), this.deepCopy(props.initialData));
+    return parser(load(html, CHEERIO_FAST_OPTIONS), this.deepCopy(props.initialData), html);
   }
 }

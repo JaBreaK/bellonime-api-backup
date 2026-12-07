@@ -46,3 +46,8 @@ export default function generatePayload<T = unknown>(
     pagination: props?.pagination ?? null,
   };
 }
+
+/** Mengirim payload JSON standar berisi data hasil parse. */
+export function sendData<T>(res: Response, data: T, pagination?: Pagination): void {
+  res.json(generatePayload(res, { data, pagination }));
+}

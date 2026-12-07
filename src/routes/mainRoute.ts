@@ -8,6 +8,7 @@ const mainRoute = express.Router();
 mainRoute
   .get("/", mainController.getMainView)
   .get("/docs", mainController.getDocsView)
+  .get("/health", mainController.getHealth)
   .get("/view-data", serverCache(), mainController.getMainViewData)
   .get("*", mainController.notFound);
 

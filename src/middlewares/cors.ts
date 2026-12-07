@@ -1,15 +1,24 @@
 import cors from "cors";
 
+import { AppError } from "@helpers/error.js";
+
 const ORIGIN_SEPARATOR = ",";
 const WILDCARD_ORIGIN = "*";
 
 function readAllowedOrigins(): string[] {
-  return process.env.ALLOWED_ORIGINS?.split(ORIGIN_SEPARATOR) ?? [];
+  const raw = process.env.ALLOWED_ORIGINS?.trim();
+  if (!raw) return [WILDCARD_ORIGIN];
+
+  return raw
+    .split(ORIGIN_SEPARATOR)
+    .map((origin) => origin.trim())
+    .filter(Boolean);
 }
 
 /**
  * CORS berbasis whitelist dari env `ALLOWED_ORIGINS`.
- * Request tanpa origin (mis. curl / same-origin) tetap diizinkan.
+ * Jika `ALLOWED_ORIGINS` tidak diset, seluruh origin diizinkan agar siap pakai.
+ * Request tanpa origin (mis. curl / same-origin) selalu diizinkan.
  */
 export default function corsMiddleware() {
   const allowedOrigins = readAllowedOrigins();
@@ -21,7 +30,7 @@ export default function corsMiddleware() {
 
       if (isAllowed) return callback(null, true);
 
-      callback(new Error("Not allowed by CORS"));
+      callback(new AppError(403, "Not allowed by CORS"));
     },
   });
 }

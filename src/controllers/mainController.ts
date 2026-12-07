@@ -2,14 +2,16 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
-import { ERROR_MESSAGE } from "@configs/constants.js";
+import { ENABLE_ENDPOINT_CACHE, ERROR_MESSAGE } from "@configs/constants.js";
 import { asyncHandler } from "@helpers/asyncHandler.js";
 import { setResponseError } from "@helpers/error.js";
-import generatePayload from "@helpers/payload.js";
+import { sendData } from "@helpers/payload.js";
 import { resolveViewPath, VIEW_FILE } from "@helpers/viewPath.js";
 import type { AnimeSource } from "@interfaces/IGlobal.js";
+import { cache } from "@libs/lruCache.js";
 import { otakudesuInfo } from "@otakudesu/index.js";
 import { samehadakuInfo } from "@samehadaku/index.js";
+import { getFetcherMetrics } from "@services/dataFetcher.js";
 
 interface SourceSummary {
   title: string;
@@ -50,7 +52,25 @@ const mainController = {
   }),
 
   getMainViewData: asyncHandler((_req, res) => {
-    res.json(generatePayload(res, { data: buildMainViewData() }));
+    sendData(res, buildMainViewData());
+  }),
+
+  getHealth: asyncHandler((_req, res) => {
+    const mem = process.memoryUsage();
+    sendData(res, {
+      status: "ok",
+      uptimeSeconds: Math.floor(process.uptime()),
+      memoryMB: {
+        rss: Math.round(mem.rss / 1024 / 1024),
+        heapUsed: Math.round(mem.heapUsed / 1024 / 1024),
+      },
+      cache: {
+        enabled: ENABLE_ENDPOINT_CACHE,
+        entries: cache.size,
+        sizeBytes: cache.calculatedSize,
+      },
+      fetcher: getFetcherMetrics(),
+    });
   }),
 
   notFound: asyncHandler(() => {
